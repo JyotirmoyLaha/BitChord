@@ -2,6 +2,7 @@ package com.music.bitchord.data.sources
 
 import android.media.MediaCodecList
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.settings.AppSettings
@@ -112,7 +113,7 @@ object DeviceCodecs {
 
     /** Why [atmosWanted] is false, for logs. */
     fun atmosRefusal(): String = when {
-        !playsDolbyAtmos -> "which this device has no decoder for"
+        !playsDolbyAtmos -> "which neither this device nor the bundled FFmpeg can decode"
         BitPerfectOutput.ready.value -> "which bit-perfect output cannot carry"
         else -> "which is switched off in Settings"
     }
@@ -127,7 +128,25 @@ object DeviceCodecs {
      * restores the behaviour that shipped before any of this existed. So the
      * uncertain case keeps the old behaviour.
      */
-    private fun probe(): Boolean {
+    private fun probe(): Boolean = platformDecodes() || ffmpegDecodes()
+
+    /**
+     * The bundled FFmpeg (librempeg, built with ac3/eac3 by native/ffmpeg/build.sh)
+     * decodes E-AC-3 and JOC on any device, and PlaybackService's
+     * FfmpegFallbackRenderersFactory puts it after MediaCodec — so a phone with no Dolby decoder of its own
+     * still plays Atmos, as the 5.1 bed folded down to stereo. Only asked when
+     * the platform has nothing, so devices with Dolby's decoder never load it here.
+     */
+    private fun ffmpegDecodes(): Boolean = runCatching {
+        DOLBY_MIMES.any { FfmpegLibrary.supportsFormat(it) }
+    }.onSuccess {
+        TrackLog.d(TAG, "Dolby Atmos via FFmpeg: $it")
+    }.getOrElse {
+        TrackLog.w(TAG, "FFmpeg could not be asked about Dolby — ${it.message}")
+        false
+    }
+
+    private fun platformDecodes(): Boolean {
         val viaMedia3 = media3Decoders()
         if (viaMedia3 != null) {
             TrackLog.d(TAG, "Dolby Atmos decoders (Media3): ${viaMedia3.ifEmpty { "none" }}")
