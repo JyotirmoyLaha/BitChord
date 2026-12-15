@@ -38,6 +38,8 @@ import com.music.bitchord.data.spotify.SpotifyWeb
 import com.music.bitchord.data.spotify.SpotifyImporter
 import com.music.bitchord.data.spotify.SpotifyLibrary
 import com.music.bitchord.data.spotify.SpotifyTrack
+import com.music.bitchord.data.spotify.SpotifyItem
+import com.music.bitchord.data.spotify.SpotifyKind
 import com.music.bitchord.data.lyrics.EmbeddedLyrics
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsRepository
@@ -3291,9 +3293,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         list
                     }
                     browseId.startsWith(SPOTIFY_ARTIST_PREFIX) -> {
-                        val (picture, list) = SpotifyWeb.artist(browseId.removePrefix(SPOTIFY_ARTIST_PREFIX))
-                        setCover(picture)
-                        list
+                        val artist = SpotifyWeb.artistPage(browseId.removePrefix(SPOTIFY_ARTIST_PREFIX))
+                        setCover(artist.picture)
+                        // The rest of Spotify's artist page: its listeners line and
+                        // the release and related-artist shelves under the tracks.
+                        fun shelf(title: Int, items: List<SpotifyItem>) = items.takeIf { it.isNotEmpty() }?.let { list ->
+                            HomeShelf(
+                                title = text(title),
+                                items = list.map { item ->
+                                    ShelfItem(
+                                        title = item.title,
+                                        subtitle = item.subtitle,
+                                        thumbnailUrl = item.imageUrl,
+                                        videoId = null,
+                                        browseId = (if (item.kind == SpotifyKind.ARTIST) SPOTIFY_ARTIST_PREFIX else SPOTIFY_ALBUM_PREFIX) + item.id,
+                                    )
+                                },
+                            )
+                        }
+                        val shelves = listOfNotNull(
+                            shelf(R.string.spotify_popular_releases, artist.popularReleases),
+                            shelf(R.string.spotify_section_albums, artist.albums),
+                            shelf(R.string.spotify_singles_eps, artist.singles),
+                            shelf(R.string.spotify_fans_also_like, artist.fansAlsoLike),
+                            shelf(R.string.spotify_appears_on, artist.appearsOn),
+                        )
+                        val listeners = artist.monthlyListeners?.let {
+                            text(R.string.spotify_monthly_listeners, java.text.NumberFormat.getIntegerInstance().format(it))
+                        }
+                        _detailStack.value = _detailStack.value.map {
+                            if (it.browseId == browseId) it.copy(sections = shelves, subtitle = listeners ?: it.subtitle) else it
+                        }
+                        artist.topTracks
                     }
                     else -> throw IllegalStateException(text(R.string.failed))
                 }.also { list -> setSongs(UiState.Success(list.map { it.asPendingSong() })) }
@@ -3312,10 +3343,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         gate.withPermit {
                             if (!open()) return@withPermit
                             val match = runCatching { SpotifyImporter.matchTrack(track) }.getOrNull()
-                            val found = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
+                            val matched = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
                                 ?: track.asPendingSong().let {
                                     it.copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
                                 }
+                            // The match carries its YouTube release's track number, which
+                            // can be any position (an album page showed 1, 7, 3...); on a
+                            // Spotify album the number is the track's place on Spotify's.
+                            val found = if (browseId.startsWith(SPOTIFY_ALBUM_PREFIX)) {
+                                matched.copy(trackNumber = index + 1)
+                            } else {
+                                matched
+                            }
                             _detailStack.value = _detailStack.value.map { page ->
                                 val list = (page.songs as? UiState.Success<List<Song>>)?.data
                                 if (page.browseId == browseId && list != null && index < list.size) {
@@ -4115,6 +4154,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun text(id: Int): String = getApplication<Application>().getString(id)
+    private fun text(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 }
 
 /** Waits before each retry of a page's fill-in, as the service's own loader waits. */

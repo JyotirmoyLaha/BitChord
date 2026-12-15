@@ -209,6 +209,7 @@ import com.music.bitchord.ui.screens.SourcesScreen
 import com.music.bitchord.data.sources.TrackMatcher
 import com.music.bitchord.ui.screens.SpotifyCanvasAuthScreen
 import com.music.bitchord.ui.screens.SpotifyLibraryScreen
+import com.music.bitchord.data.spotify.SPOTIFY_ANY_PREFIX
 import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.data.spotify.SpotifyImporter
 import com.music.bitchord.playback.AudioCache
@@ -365,6 +366,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import com.music.bitchord.ui.player.LocalPlayerDock
 import com.music.bitchord.ui.player.PlayerDock
 import com.music.bitchord.ui.screens.DetailScreen
+import com.music.bitchord.ui.screens.SpotifyDetailScreen
 import com.music.bitchord.ui.screens.sortedForDetail
 import com.music.bitchord.ui.screens.ExploreScreen
 import com.music.bitchord.ui.screens.LocalFolder
@@ -3561,7 +3563,35 @@ private fun BitChordApp(
                             }
                             // This page's songs being rearranged, drawn in place of its list.
                             val reordering = reorderTarget?.takeIf { it.browseId == page.browseId }
-                            DetailScreen(
+                            // Pages opened from the Spotify tab keep Spotify's own layout.
+                            if (page.browseId.startsWith(SPOTIFY_ANY_PREFIX)) {
+                                SpotifyDetailScreen(
+                                    page = page,
+                                    currentSong = player.song,
+                                    listState = pageDetailListState,
+                                    onSongClick = ::playDetailSongs,
+                                    onSongLongPress = { openSongMenu(withAlbum(it)) },
+                                    onPlay = { songs ->
+                                        QueueShuffle.disableForNextQueue()
+                                        playDetailSongs(songs, 0)
+                                    },
+                                    onShuffle = { songs ->
+                                        QueueShuffle.enableForNextQueue()
+                                        playDetailSongs(songs, songs.indices.random())
+                                    },
+                                    onOpenItem = { item ->
+                                        item.browseId?.let { id ->
+                                            viewModel.openDetail(
+                                                browseId = id,
+                                                title = item.title,
+                                                subtitle = item.subtitle,
+                                                thumbnailUrl = item.thumbnailUrl,
+                                            )
+                                        }
+                                    },
+                                    contentPadding = listPadding,
+                                )
+                            } else DetailScreen(
                                 page = page,
                                 currentSong = player.song,
                                 isPlaying = player.isPlaying,
@@ -4062,6 +4092,9 @@ private fun BitChordApp(
                     !isLocalDetail
                 val chromePageColor = if (isDetailVisible) {
                     detailPalette.background
+                } else if (route == AppRoute.Spotify) {
+                    // Spotify's page grey, so no black band sits over its page.
+                    Color(0xFF121212)
                 } else {
                     MaterialTheme.colorScheme.background
                 }
@@ -4343,7 +4376,9 @@ private fun BitChordApp(
                             // Shuffle / Play / Add.
                             if ((isReleaseDetail || isLocalDetail) && detail != null) {
                                 val releaseSongs = (detail.songs as? UiState.Success)?.data.orEmpty()
-                                if (releaseSongs.isNotEmpty()) {
+                                // A Spotify page draws its own layout, with no filter box or sort.
+                                val spotifyPage = detail.browseId.startsWith(SPOTIFY_ANY_PREFIX)
+                                if (releaseSongs.isNotEmpty() && !spotifyPage) {
                                     IconButton(onClick = { detailSearching = !detailSearching }) {
                                         Icon(
                                             if (detailSearching) Icons.Rounded.Close else BitChordIcons.Search,
@@ -4358,7 +4393,7 @@ private fun BitChordApp(
                                 // with the app's other frosted overlays further
                                 // down — in the main hierarchy, where the haze
                                 // can see the content it blurs.
-                                IconButton(
+                                if (!spotifyPage) IconButton(
                                     onClick = { if (isLocalDetail) folderMenuOpen = true else songSortMenuOpen = true },
                                 ) {
                                     Icon(
@@ -4443,7 +4478,8 @@ private fun BitChordApp(
                             // Not on a release page, whose pill already carries
                             // three of its own controls — Apple Music leaves the
                             // profile off its album pages too.
-                            if (!isReleaseDetail) TopBarAccountButton(
+                            // Nor on the Spotify page, whose tabs share the bar's row.
+                            if (!isReleaseDetail && !(route == AppRoute.Spotify && detail == null)) TopBarAccountButton(
                                 account = account,
                                 onClick = {
                                     if (signedIn) {
