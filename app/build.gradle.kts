@@ -127,6 +127,13 @@ android {
                         arguments += "-DFETCHCONTENT_SOURCE_DIR_$name=$it"
                     }
                 }
+                // Optional compiler cache (e.g. sccache) for the native code, set in
+                // local.properties as CMAKE_COMPILER_LAUNCHER=/path/to/sccache. It only
+                // reuses earlier compiler output, so the libraries come out the same.
+                localProps.getProperty("CMAKE_COMPILER_LAUNCHER")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    arguments += "-DCMAKE_C_COMPILER_LAUNCHER=$it"
+                    arguments += "-DCMAKE_CXX_COMPILER_LAUNCHER=$it"
+                }
             }
         }
     }
