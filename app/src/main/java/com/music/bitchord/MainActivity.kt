@@ -4128,6 +4128,14 @@ private fun BitChordApp(
                 val artistListState = detail
                     ?.takeIf { isDetailVisible && it.type == BrowseType.ARTIST }
                     ?.let { detailListStates.getOrPut(it.browseId) { LazyListState() } }
+                // Spotify's section draws its own header and has its own bottom
+                // bar, as Spotify's app does; its pages (a playlist, an artist)
+                // keep that bar and the app's back button.
+                val spotifyRoot = route == AppRoute.Spotify
+                val spotifySection = spotifyRoot || (
+                    route == null && AppRoute.Spotify in navigator &&
+                        detail?.browseId?.startsWith(SPOTIFY_ANY_PREFIX) == true
+                    )
                 val homeHeadingVisible = route == null && detail == null && selectedTab == TAB_HOME
                 val headerListState = artistListState ?: homeListState.takeIf { homeHeadingVisible }
                 val fadeStart = if (artistListState != null) TOP_FADE_START else 0f
@@ -4143,7 +4151,9 @@ private fun BitChordApp(
                             (header * fadeRamp)).coerceIn(0f, 1f)
                     }
                 }
-                if (reduceDynamicBlur || !glassActive || !progressiveBlur) {
+                if (spotifyRoot) {
+                    // Spotify's header is opaque; nothing to fade under it.
+                } else if (reduceDynamicBlur || !glassActive || !progressiveBlur) {
                     BottomFadeScrim(
                         pageColor = chromePageColor,
                         modifier = Modifier
@@ -4161,7 +4171,7 @@ private fun BitChordApp(
                     )
                 }
 
-                FrostedTopBar(
+                if (!spotifyRoot) FrostedTopBar(
                     title = when (route) {
                         AppRoute.Spotify -> stringResource(R.string.spotify)
                         AppRoute.Downloads -> stringResource(R.string.downloads)
@@ -4555,7 +4565,50 @@ private fun BitChordApp(
                 }
 
                 val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                if (glassActive) Column(
+                if (spotifySection) Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { floatingBarsHeight.intValue = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    QueueActionNoticeHost(queueNotice)
+                    // BitChord's own mini player, over Spotify's bar.
+                    player.song?.let { song ->
+                        MiniPlayer(
+                            song = song,
+                            isPlaying = player.isPlaying,
+                            isLoading = playPauseBusy,
+                            animationsActive = !showNowPlaying,
+                            hazeState = hazeState,
+                            onPlayPause = { togglePlayPause() },
+                            onNext = { controller?.seekToNextMediaItem() },
+                            onPrevious = { controller?.seekToPrevious() },
+                            onExpand = if (reducePlayerMotion) {
+                                { showNowPlaying = true }
+                            } else {
+                                playerSheetMotion::open
+                            },
+                            controlsLocked = controlsLocked,
+                            onBlockedControl = showHostOnlyNotice,
+                            dock = activeDock,
+                            pull = playerSheetMotion.takeIf { !reducePlayerMotion },
+                            modifier = Modifier.widthIn(max = FLOATING_BAR_MAX_WIDTH).fillMaxWidth(),
+                            autoMixArtwork = miniArtwork,
+                        )
+                    }
+                    com.music.bitchord.ui.screens.SpotifyBottomBar(
+                        selected = com.music.bitchord.ui.screens.SpotifyNav.tab,
+                        onSelect = { tab ->
+                            com.music.bitchord.ui.screens.SpotifyNav.tab = tab
+                            // From a playlist or artist page, back down to the tab.
+                            var guard = 0
+                            while (navigator.visibleRoute() != AppRoute.Spotify && guard++ < 32) {
+                                if (!navigator.pop()) break
+                            }
+                        },
+                    )
+                } else if (glassActive) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .widthIn(max = FLOATING_BAR_MAX_WIDTH)

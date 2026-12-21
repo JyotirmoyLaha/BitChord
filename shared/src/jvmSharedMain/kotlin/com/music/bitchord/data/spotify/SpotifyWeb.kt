@@ -51,10 +51,18 @@ data class SpotifyItem(
     val imageUrl: String?,
     /** Only for [SpotifyKind.TRACK]: what matching it to YouTube Music needs. */
     val track: SpotifyTrack? = null,
+    /** A playlist's own blurb ("Badshah's essential tracks..."), which Spotify's cards show under the cover. */
+    val description: String? = null,
 )
 
 /** One row of the home feed, with Spotify's own title for it. */
 data class SpotifyHomeSection(val title: String, val items: List<SpotifyItem>)
+
+/** A Home filter chip ("Music", "Podcasts"): its label and the facet id the home query takes for it. */
+data class SpotifyHomeChip(val id: String, val label: String)
+
+/** The home feed and the chips that filter it. */
+data class SpotifyHomePage(val sections: List<SpotifyHomeSection>, val chips: List<SpotifyHomeChip>)
 
 /** What an artist's Spotify page holds besides its name. */
 data class SpotifyArtistPage(
@@ -90,14 +98,22 @@ object SpotifyWeb {
     private const val BROWSE_PAGE = "6725ed9af4252225fb94a93debf333e019889f1e2ee732642a3285d0f342ed2d"
 
     /** The account's home page: Made For You, recents, mixes — whatever Spotify puts there. */
-    suspend fun home(): List<SpotifyHomeSection> {
+    suspend fun home(): List<SpotifyHomeSection> = homePage("").sections
+
+    /**
+     * The home feed for one chip ([facet] is a [SpotifyHomeChip.id]; blank for
+     * "All"), with the chips Spotify offers. Consecutive rows with the same
+     * title are one row to Spotify's app ("Made for you" comes as several
+     * one-card sections), so they are joined here.
+     */
+    suspend fun homePage(facet: String): SpotifyHomePage {
         val root = SpotifyLibrary.query(
             "home",
             HOME,
             buildJsonObject {
                 put("timeZone", TimeZone.getDefault().id)
                 put("sp_t", "")
-                put("facet", "")
+                put("facet", facet)
                 put("sectionItemsLimit", 15)
                 put("includeHomeChapterVideoCards", false)
                 put("homeEndUserIntegration", "INTEGRATION_WEB_PLAYER")
@@ -108,12 +124,35 @@ object SpotifyWeb {
         // shape rather than by a fixed path, which Spotify has moved before.
         val sections = mutableListOf<JsonObject>()
         collect(root["data"]) { it.containsKey("sectionItems") }.forEach(sections::add)
-        return sections.mapNotNull { section ->
+        val parsed = sections.mapNotNull { section ->
             val title = section.obj("data")?.obj("title")?.let { it.str("transformedLabel") ?: it.str("text") }
                 ?: return@mapNotNull null
-            val items = section.obj("sectionItems")?.arr("items").objects().mapNotNull(::parseItem)
+            val raw = section.obj("sectionItems")?.arr("items").objects()
+            val items = raw.mapNotNull(::parseItem)
             if (title.isBlank() || items.isEmpty()) null else SpotifyHomeSection(title, items)
         }
+        val merged = mutableListOf<SpotifyHomeSection>()
+        for (section in parsed) {
+            val last = merged.lastOrNull()
+            if (last != null && last.title.equals(section.title, ignoreCase = true)) {
+                merged[merged.lastIndex] = last.copy(
+                    items = (last.items + section.items).distinctBy { it.kind to it.id },
+                )
+            } else {
+                merged += section
+            }
+        }
+        // The chips ride along in the same response, as objects with an id and a label.
+        val chips = collect(root["data"]) { it.containsKey("homeChips") }
+            .flatMap { it.arr("homeChips").objects() }
+            .mapNotNull { chip ->
+                val id = chip.str("id") ?: return@mapNotNull null
+                val label = chip.obj("label")?.let { it.str("transformedLabel") ?: it.str("text") }
+                    ?: chip.str("label") ?: return@mapNotNull null
+                SpotifyHomeChip(id, label)
+            }
+            .distinctBy { it.id }
+        return SpotifyHomePage(merged, chips)
     }
 
     /**
@@ -335,10 +374,18 @@ object SpotifyWeb {
                 data.str("name") ?: return null,
                 data.obj("ownerV2")?.obj("data")?.str("name").orEmpty(),
                 largest(data.obj("images")?.arr("items").objects().firstOrNull()),
+                description = data.str("description")?.let(::plainText)?.takeIf { it.isNotBlank() },
             )
             else -> null
         }
     }
+
+    /** Spotify's descriptions carry links and entities: `<a href=...>KR$NA</a> &amp; more`. */
+    private fun plainText(html: String): String =
+        html.replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'")
+            .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+            .trim()
 
     private fun parseTrack(o: JsonObject, albumName: String?, albumCover: String?): SpotifyTrack? {
         val uri = o.str("uri") ?: o.str("_uri") ?: return null

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +65,7 @@ import com.music.bitchord.data.model.isMatchPending
 import com.music.bitchord.data.model.isUnresolvedSpotify
 import com.music.bitchord.data.spotify.SPOTIFY_ALBUM_PREFIX
 import com.music.bitchord.data.spotify.SPOTIFY_ARTIST_PREFIX
+import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.ui.theme.rememberArtworkPalette
 
 // Spotify's dark Encore palette; see SpotifyLibraryScreen for where each comes from.
@@ -112,7 +114,9 @@ fun SpotifyDetailScreen(
     // The wash under the header: the cover's own colour, kept dark enough that
     // white text reads on it, as Spotify's gradient header is.
     val palette = rememberArtworkPalette(imageUrl = page.thumbnailUrl, dark = true)
-    val wash = lerp(palette.wash, Color.Black, 0.25f)
+    // Spotify's wash is the cover's own hue at full strength (a magenta cover
+    // gives a magenta header), darkened only enough for white text.
+    val wash = lerp(palette.accent, Color.Black, 0.45f)
 
     val play: (Song) -> Unit = { song ->
         when {
@@ -149,8 +153,27 @@ fun SpotifyDetailScreen(
         item(key = "actions") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 0.dp, bottom = 4.dp),
             ) {
+                // Share, as on Spotify's own page: the open.spotify.com link.
+                val link = when {
+                    page.browseId.startsWith(SPOTIFY_PAGE_PREFIX) ->
+                        "https://open.spotify.com/playlist/" + page.browseId.removePrefix(SPOTIFY_PAGE_PREFIX)
+                    isAlbum -> "https://open.spotify.com/album/" + page.browseId.removePrefix(SPOTIFY_ALBUM_PREFIX)
+                    isArtist -> "https://open.spotify.com/artist/" + page.browseId.removePrefix(SPOTIFY_ARTIST_PREFIX)
+                    else -> null
+                }?.takeIf { !it.endsWith("/liked") }
+                if (link != null) {
+                    IconButton(onClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, link)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(send, null))
+                    }) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, tint = Subdued, modifier = Modifier.size(24.dp))
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { if (playable.isNotEmpty()) onShuffle(playable) }) {
                     Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = Subdued, modifier = Modifier.size(26.dp))
@@ -159,12 +182,12 @@ fun SpotifyDetailScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(if (playable.isNotEmpty()) Green else Green.copy(alpha = 0.4f))
                         .combinedClickable(onClick = { if (playable.isNotEmpty()) onPlay(playable) }),
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(30.dp))
                 }
             }
         }
@@ -251,7 +274,7 @@ private fun ReleaseHeader(page: DetailPage, songs: List<Song>, isAlbum: Boolean,
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(wash, Bg)))
+            .background(Brush.verticalGradient(0f to wash, 0.55f to lerp(wash, Bg, 0.5f), 1f to Bg))
             .padding(top = topInset + 8.dp),
     ) {
         AsyncImage(
@@ -260,7 +283,7 @@ private fun ReleaseHeader(page: DetailPage, songs: List<Song>, isAlbum: Boolean,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .size(232.dp)
+                .size(256.dp)
                 .shadow(24.dp, RoundedCornerShape(4.dp))
                 .clip(RoundedCornerShape(4.dp))
                 .background(Tinted),
@@ -291,11 +314,13 @@ private fun ReleaseHeader(page: DetailPage, songs: List<Song>, isAlbum: Boolean,
         Spacer(Modifier.height(4.dp))
         val kind = stringResource(if (isAlbum) R.string.spotify_kind_album else R.string.spotify_kind_playlist)
         val minutes = songs.sumOf { durationSeconds(it.durationText) } / 60
+        // Spotify's playlist page gives only the length ("4h 39min"); an
+        // album's leads with what it is.
         val stats = buildList {
-            add(kind)
-            if (songs.isNotEmpty()) add(stringResource(R.string.spotify_song_count, songs.size))
+            if (isAlbum) add(kind)
+            if (isAlbum && songs.isNotEmpty()) add(stringResource(R.string.spotify_song_count, songs.size))
             if (minutes > 0) add(formatLength(minutes))
-        }.joinToString(" • ")
+        }.joinToString(" \u2022 ")
         Text(
             text = stats,
             fontSize = 13.sp,
@@ -358,7 +383,7 @@ private fun TrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onMore)
-            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
         if (number != null) {
             Text(
@@ -466,6 +491,6 @@ private fun durationSeconds(text: String?): Int {
     return parts.fold(0) { acc, n -> acc * 60 + n }
 }
 
-/** Spotify's length line: "45 min", or "2 hr 17 min" past the hour. */
+/** Spotify's length line: "45min", or "4h 39min" past the hour. */
 private fun formatLength(minutes: Int): String =
-    if (minutes >= 60) "${minutes / 60} hr ${minutes % 60} min" else "$minutes min"
+    if (minutes >= 60) "${minutes / 60}h ${minutes % 60}min" else "${minutes}min"

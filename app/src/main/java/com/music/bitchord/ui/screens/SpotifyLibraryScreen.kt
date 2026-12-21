@@ -20,6 +20,21 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -83,6 +98,7 @@ import com.music.bitchord.data.spotify.SPOTIFY_ALBUM_PREFIX
 import com.music.bitchord.data.spotify.SPOTIFY_ARTIST_PREFIX
 import com.music.bitchord.data.spotify.SpotifyCategory
 import com.music.bitchord.data.spotify.SpotifyHomeSection
+import com.music.bitchord.data.spotify.SpotifyHomeChip
 import com.music.bitchord.data.spotify.SpotifyItem
 import com.music.bitchord.data.spotify.SpotifyKind
 import com.music.bitchord.data.spotify.SpotifyLibrary
@@ -111,6 +127,8 @@ private val SpTinted = Color(0xFF2A2A2A)
 private val SpText = Color(0xFFFFFFFF)
 private val SpSubdued = Color(0xFFB3B3B3)
 private val SpPlaceholder = Color(0xFF535353)
+/** The fallback disc behind a profile with no picture. */
+private val SpotifyPink = Color(0xFFF573A0)
 
 /** Where the tabs start in the bar's row: past its 44dp back circle and gutter. */
 private val SpotifyBarStart = 70.dp
@@ -125,7 +143,21 @@ private fun rememberSearch(item: SpotifyItem) {
 }
 
 /** The three pages Spotify's own app splits itself into. */
-private enum class SpotifyTab { HOME, SEARCH, LIBRARY }
+enum class SpotifyTab { HOME, SEARCH, LIBRARY }
+
+/**
+ * Which Spotify page is up, shared with the app's bottom bar: in the Spotify
+ * section the app shows Spotify's own bar ([SpotifyBottomBar]) and it drives
+ * this, as the tabs at the foot of Spotify's app do.
+ */
+object SpotifyNav {
+    var tab by mutableStateOf(SpotifyTab.HOME)
+    /** Your Library's filter field, opened from the search button in its header. */
+    var librarySearch by mutableStateOf(false)
+}
+
+/** The header row under the status bar: profile picture and the page's title or chips. */
+private val SpotifyHeaderHeight = 56.dp
 
 /**
  * The signed-in Spotify account laid out the way Spotify's app is: a Home page
@@ -155,6 +187,10 @@ fun SpotifyLibraryScreen(
     }
 
     var home by remember { mutableStateOf(SpotifyShelf<SpotifyHomeSection>()) }
+    var chips by remember { mutableStateOf<List<SpotifyHomeChip>>(emptyList()) }
+    var facet by rememberSaveable { mutableStateOf("") }
+    var avatar by remember { mutableStateOf<String?>(null) }
+    var accountName by remember { mutableStateOf<String?>(null) }
     var albums by remember { mutableStateOf(SpotifyShelf<SpotifyItem>()) }
     var artists by remember { mutableStateOf(SpotifyShelf<SpotifyItem>()) }
     var playlists by remember { mutableStateOf(SpotifyShelf<SpotifyPlaylist>()) }
@@ -188,12 +224,28 @@ fun SpotifyLibraryScreen(
                     onSuccess = { SpotifyShelf(it, loading = false) },
                     onFailure = { SpotifyShelf(error = it.message, loading = false) },
                 )
-            launch { home = load { SpotifyWeb.home() } }
+            launch {
+                runCatching { SpotifyLibrary.profile() }.getOrNull()?.let { (name, picture) ->
+                    avatar = picture
+                    accountName = name
+                }
+            }
             launch { categories = load { SpotifyWeb.browseAll() } }
             launch { albums = load { SpotifyWeb.savedAlbums() } }
             launch { artists = load { SpotifyWeb.followedArtists() } }
             launch { playlists = load { SpotifyLibrary.playlists() } }
         }
+    }
+
+    // Home on its own, so a chip reloads only the feed.
+    LaunchedEffect(cookie, reloads, facet) {
+        home = home.copy(loading = true, error = null)
+        runCatching { SpotifyWeb.homePage(facet) }
+            .onSuccess { page ->
+                home = SpotifyShelf(page.sections, loading = false)
+                if (page.chips.isNotEmpty()) chips = page.chips
+            }
+            .onFailure { home = SpotifyShelf(error = it.message, loading = false) }
     }
 
     LaunchedEffect(query, cookie) {
@@ -226,30 +278,29 @@ fun SpotifyLibraryScreen(
         }
     }
     // Playlists come from a different endpoint; as cards they're ordinary items.
-    val playlistItems = remember(playlists.items) {
+    val playlistItems = remember(playlists.items, accountName) {
         playlists.items.map {
-            SpotifyItem(SpotifyKind.PLAYLIST, it.id, it.name, it.owner.orEmpty(), it.imageUrl)
+            // Liked Songs is the account's own: "Playlist • <your name>", as in the app.
+            val owner = it.owner ?: accountName.takeIf { _ -> it.id == SpotifyLibrary.LIKED_ID }
+            SpotifyItem(SpotifyKind.PLAYLIST, it.id, it.name, owner.orEmpty(), it.imageUrl)
         }
     }
 
-    var savedTab by rememberSaveable { mutableIntStateOf(0) }
-    val pager = rememberPagerState(initialPage = savedTab) { SpotifyTab.entries.size }
-    LaunchedEffect(pager.currentPage) { savedTab = pager.currentPage }
-    val scope = rememberCoroutineScope()
+    // Spotify's tabs don't swipe: its bottom bar switches them, at once.
+    val pager = rememberPagerState(initialPage = SpotifyNav.tab.ordinal) { SpotifyTab.entries.size }
+    LaunchedEffect(SpotifyNav.tab) { pager.scrollToPage(SpotifyNav.tab.ordinal) }
 
-    val topInset = contentPadding.calculateTopPadding()
+    // The app's own bar is off in here; Spotify's header stands in its place.
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
-    // The tabs ride in the app bar's own row, beside its back button, the way
-    // Spotify's chips share a row with the profile picture: the bar is 52dp
-    // under the status bar and the page's top padding ends 12dp below it.
-    val barRowTop = topInset - TopBarContentGap - TopBarContentHeight
-    val pagePadding = PaddingValues(top = topInset, bottom = bottomInset)
+    val pagePadding = PaddingValues(top = statusTop + SpotifyHeaderHeight + 8.dp, bottom = bottomInset)
 
     Box(modifier.fillMaxSize().background(SpBg)) {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
             key = { it },
+            userScrollEnabled = false,
         ) { page ->
             when (SpotifyTab.entries[page]) {
                 SpotifyTab.HOME -> HomeTab(
@@ -281,35 +332,182 @@ fun SpotifyLibraryScreen(
             }
         }
 
-        // The tab row stays put while each page scrolls under it.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .padding(top = barRowTop.coerceAtLeast(0.dp), start = SpotifyBarStart)
-                .height(TopBarContentHeight)
-                .horizontalScroll(rememberScrollState())
-                .padding(end = 16.dp),
+        SpotifyHeader(
+            tab = SpotifyTab.entries[pager.currentPage],
+            avatar = avatar,
+            chips = chips,
+            facet = facet,
+            onFacet = { facet = it },
+            statusTop = statusTop,
+        )
+    }
+}
+
+/**
+ * Spotify's header: the round profile picture, then on Home the filter chips,
+ * elsewhere the page's title (and on Your Library its search button). Opaque,
+ * as Spotify's is, so the page scrolls away under it rather than through it.
+ */
+@Composable
+private fun SpotifyHeader(
+    tab: SpotifyTab,
+    avatar: String?,
+    chips: List<SpotifyHomeChip>,
+    facet: String,
+    onFacet: (String) -> Unit,
+    statusTop: androidx.compose.ui.unit.Dp,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SpBg)
+            .padding(top = statusTop)
+            .height(SpotifyHeaderHeight),
+    ) {
+        Spacer(Modifier.width(16.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(32.dp).clip(CircleShape).background(SpotifyPink),
         ) {
-            Icon(
-                painter = painterResource(Res.drawable.spotify_logo),
-                contentDescription = null,
-                tint = SpotifyGreen,
-                modifier = Modifier.size(28.dp),
-            )
-            SpotifyTab.entries.forEach { tab ->
-                val label = when (tab) {
-                    SpotifyTab.HOME -> stringResource(R.string.spotify_tab_home)
-                    SpotifyTab.SEARCH -> stringResource(R.string.spotify_tab_search)
-                    SpotifyTab.LIBRARY -> stringResource(R.string.spotify_tab_library)
+            if (avatar != null) {
+                AsyncImage(
+                    model = avatar,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
+            }
+        }
+        when (tab) {
+            SpotifyTab.HOME -> {
+                Spacer(Modifier.width(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(end = 16.dp),
+                ) {
+                    if (chips.isNotEmpty()) {
+                        SpotifyChip(stringResource(R.string.spotify_filter_all), selected = facet.isEmpty(), onClick = { onFacet("") })
+                        chips.forEach { chip ->
+                            SpotifyChip(chip.label, selected = facet == chip.id, onClick = {
+                                onFacet(if (facet == chip.id) "" else chip.id)
+                            })
+                        }
+                    }
                 }
-                SpotifyChip(
-                    label = label,
-                    selected = pager.currentPage == tab.ordinal,
-                    onClick = { scope.launch { pager.animateScrollToPage(tab.ordinal) } },
+            }
+            SpotifyTab.SEARCH, SpotifyTab.LIBRARY -> {
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = stringResource(if (tab == SpotifyTab.SEARCH) R.string.spotify_tab_search else R.string.spotify_tab_library),
+                    fontSize = 24.sp,
+                    lineHeight = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SpText,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                if (tab == SpotifyTab.LIBRARY) {
+                    IconButton(onClick = { SpotifyNav.librarySearch = !SpotifyNav.librarySearch }) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, tint = SpText, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Spotify's bottom bar, for the app to show in place of its own while the
+ * Spotify section is up: Home, Search and Your Library over a fade to black,
+ * outlined icons that fill and labels that turn white when selected.
+ */
+@Composable
+fun SpotifyBottomBar(selected: SpotifyTab, onSelect: (SpotifyTab) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.3f to Color.Black.copy(alpha = 0.85f),
+                    0.6f to Color.Black.copy(alpha = 0.97f),
+                    1f to Color.Black,
+                ),
+            )
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(top = 12.dp)
+            .height(52.dp),
+    ) {
+        SpotifyTab.entries.forEach { tab ->
+            val on = tab == selected
+            val tint = if (on) SpText else SpSubdued
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { onSelect(tab) },
+            ) {
+                when (tab) {
+                    SpotifyTab.HOME -> Icon(
+                        if (on) Icons.Filled.Home else Icons.Outlined.Home,
+                        contentDescription = null, tint = tint, modifier = Modifier.size(26.dp),
+                    )
+                    SpotifyTab.SEARCH -> Icon(
+                        if (on) Icons.Filled.Search else Icons.Outlined.Search,
+                        contentDescription = null, tint = tint, modifier = Modifier.size(26.dp),
+                    )
+                    SpotifyTab.LIBRARY -> LibraryGlyph(filled = on, tint = tint)
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = stringResource(
+                        when (tab) {
+                            SpotifyTab.HOME -> R.string.spotify_tab_home
+                            SpotifyTab.SEARCH -> R.string.spotify_tab_search
+                            SpotifyTab.LIBRARY -> R.string.spotify_tab_library
+                        },
+                    ),
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                    color = tint,
+                    maxLines = 1,
                 )
             }
         }
+    }
+}
+
+/** Spotify's Your Library mark: two upright bars and a leaning one. */
+@Composable
+private fun LibraryGlyph(filled: Boolean, tint: Color) {
+    Canvas(Modifier.size(26.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * if (filled) 0.11f else 0.085f
+        val top = h * 0.14f
+        val bottom = h * 0.86f
+        drawLine(tint, Offset(w * 0.2f, top), Offset(w * 0.2f, bottom), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.4f, top), Offset(w * 0.4f, bottom), stroke, StrokeCap.Round)
+        // The leaning volume, a narrow box tipped to the right.
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.55f, top + h * 0.05f)
+            lineTo(w * 0.68f, top)
+            lineTo(w * 0.86f, bottom)
+            lineTo(w * 0.73f, bottom)
+            close()
+        }
+        if (filled) drawPath(path, tint) else drawPath(path, tint, style = Stroke(width = stroke * 0.9f))
     }
 }
 
@@ -395,12 +593,37 @@ private fun HomeTab(
     // is made of the account's own playlists and albums.
     val first = home.items.firstOrNull()
     val firstIsGrid = first != null && first.items.size >= 4
-    val shortcuts = if (firstIsGrid) first!!.items.take(8) else (playlistItems + albums.items).take(8)
-    val sections = if (firstIsGrid) home.items.drop(1) else home.items
+    // Spotify's grid is eight tiles; a short first row is topped up with the
+    // account's own recent playlists and albums, as its recents would be.
+    val shortcuts = remember(home.items, playlistItems, albums.items) {
+        val own = playlistItems + albums.items
+        val base = if (firstIsGrid) first!!.items else emptyList()
+        (base + own).distinctBy { it.kind to it.id }.take(8).let { list ->
+            if (list.size % 2 == 1) list.dropLast(1) else list
+        }
+    }
+    val moreForYou = stringResource(R.string.spotify_more_for_you)
+    val sections = remember(home.items, firstIsGrid, moreForYou) {
+        val rows = if (firstIsGrid) home.items.drop(1) else home.items
+        // After its real rows the web feed runs on as one-card sections
+        // ("Made for you", "More like ..."), which Spotify's app doesn't show
+        // one by one; they become one row here.
+        // The feed proper ends where two one-card sections first come in a
+        // row; from there every one-card section joins the one row.
+        val feedStart = rows.indices.firstOrNull { i ->
+            rows[i].items.size == 1 && rows.getOrNull(i + 1)?.items?.size == 1
+        } ?: return@remember rows
+        val tail = rows.drop(feedStart)
+        val singles = tail.filter { it.items.size == 1 }
+        rows.take(feedStart) + tail.filter { it.items.size > 1 } + SpotifyHomeSection(
+            moreForYou,
+            singles.flatMap { it.items }.distinctBy { it.kind to it.id },
+        )
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         // Spotify's Home goes straight from the chips to the shortcut grid.
-        item(key = "top") { Spacer(Modifier.height(8.dp)) }
+        item(key = "top") { Spacer(Modifier.height(4.dp)) }
         if (shortcuts.isNotEmpty()) {
             item(key = "shortcuts") { ShortcutGrid(shortcuts, onOpen) }
         }
@@ -460,7 +683,7 @@ private fun ShortcutTile(item: SpotifyItem, modifier: Modifier, onClick: () -> U
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(56.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(SpTinted)
             .clickable(onClick = onClick),
@@ -470,7 +693,7 @@ private fun ShortcutTile(item: SpotifyItem, modifier: Modifier, onClick: () -> U
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(56.dp)
+                .size(48.dp)
                 .background(SpBg),
         )
         Text(
@@ -540,20 +763,7 @@ private fun SearchTab(
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-        if (!active) {
-            item(key = "title") {
-                Text(
-                    text = stringResource(R.string.spotify_tab_search),
-                    fontSize = 24.sp,
-                    lineHeight = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SpText,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                )
-            }
-        } else {
-            item(key = "activeTop") { Spacer(Modifier.height(8.dp)) }
-        }
+        item(key = "top") { Spacer(Modifier.height(if (active) 4.dp else 16.dp)) }
         item(key = "field") {
             SearchField(query, onQueryChange, active, onFocusChange = { focused = it })
         }
@@ -563,22 +773,15 @@ private fun SearchTab(
                 recentSearchList(openAndRemember)
                 return@LazyColumn
             }
-            item(key = "browse") {
-                Text(
-                    text = stringResource(R.string.spotify_browse_all),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SpText,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                )
-            }
+            // Spotify's grid starts right under the bar, 16dp apart all round.
+            item(key = "browse") { Spacer(Modifier.height(16.dp)) }
             val cards = categories.items
             if (cards.isNotEmpty()) {
                 // Spotify's own cards, with their artwork and colours.
                 items(cards.chunked(2), key = { "c:" + it.first().uri }) { pair ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     ) {
                         pair.forEach { card ->
                             GenreTile(
@@ -597,8 +800,8 @@ private fun SearchTab(
                 // Spotify wouldn't give its cards: genres that search for their name.
                 items(BrowseGenres.chunked(2), key = { "g:" + it.first().first }) { pair ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     ) {
                         pair.forEach { (name, color) ->
                             GenreTile(name, color, imageUrl = null, modifier = Modifier.weight(1f)) { onQueryChange(name) }
@@ -741,7 +944,7 @@ private fun SearchField(
             modifier = Modifier
                 .weight(1f)
                 .height(if (active) 40.dp else 48.dp)
-                .clip(RoundedCornerShape(if (active) 4.dp else 6.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .background(bg)
                 .padding(start = 12.dp, end = 4.dp),
         ) {
@@ -806,15 +1009,15 @@ private fun SearchField(
 private fun GenreTile(name: String, color: Color, imageUrl: String?, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(96.dp)
+            .height(68.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(color)
             .clickable(onClick = onClick),
     ) {
         val corner = Modifier
             .align(Alignment.BottomEnd)
-            .offset(x = 16.dp, y = 4.dp)
-            .size(64.dp)
+            .offset(x = 14.dp, y = 8.dp)
+            .size(58.dp)
             .rotate(25f)
             .clip(RoundedCornerShape(4.dp))
         if (imageUrl != null) {
@@ -830,7 +1033,7 @@ private fun GenreTile(name: String, color: Color, imageUrl: String?, modifier: M
             lineHeight = 20.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(12.dp).padding(end = 36.dp),
+            modifier = Modifier.padding(8.dp).padding(end = 40.dp),
         )
     }
 }
@@ -965,7 +1168,7 @@ private fun LibraryTab(
     var grid by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENTS) }
     var sortMenu by remember { mutableStateOf(false) }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val searchOpen = SpotifyNav.librarySearch
     var libQuery by rememberSaveable { mutableStateOf("") }
 
     val base = when (filter) {
@@ -993,29 +1196,9 @@ private fun LibraryTab(
     }
     val loading = shelves.any { it.loading }
     val errors = shelves.mapNotNull { it.error }.distinct()
+    LaunchedEffect(searchOpen) { if (!searchOpen) libQuery = "" }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-        item(key = "title") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 16.dp, end = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.spotify_tab_library),
-                    fontSize = 24.sp,
-                    lineHeight = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SpText,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) libQuery = ""
-                }) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = SpText)
-                }
-            }
-        }
         if (searchOpen) {
             item(key = "libSearch") {
                 Row(
@@ -1050,7 +1233,7 @@ private fun LibraryTab(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
             ) {
                 if (filter != null) {
                     Box(
@@ -1228,7 +1411,7 @@ private fun SpotifyChip(label: String, selected: Boolean, onClick: () -> Unit, i
             .clip(CircleShape)
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
@@ -1236,7 +1419,7 @@ private fun SpotifyChip(label: String, selected: Boolean, onClick: () -> Unit, i
         }
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Normal,
             color = fg,
             maxLines = 1,
@@ -1280,15 +1463,15 @@ private fun ErrorText(message: String) {
 private fun SectionHeader(title: String) {
     Text(
         text = title,
-        fontSize = 20.sp,
-        lineHeight = 24.sp,
+        fontSize = 22.sp,
+        lineHeight = 26.sp,
         fontWeight = FontWeight.Bold,
         color = SpText,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 10.dp),
     )
 }
 
@@ -1296,7 +1479,7 @@ private fun SectionHeader(title: String) {
 private fun ItemRow(items: List<SpotifyItem>, onOpen: (SpotifyItem) -> Unit) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         itemsIndexed(items, key = { index, item -> "${item.kind}:${item.id}:$index" }) { _, item ->
             SpotifyCard(item) { onOpen(item) }
@@ -1304,14 +1487,20 @@ private fun ItemRow(items: List<SpotifyItem>, onOpen: (SpotifyItem) -> Unit) {
     }
 }
 
-/** A shelf card: square art (round for artists), bold title, grey subtitle. */
+/**
+ * A shelf card as Spotify's app draws it: 157dp square art (round for artists).
+ * Under it, a playlist with a blurb of its own shows just that, two grey lines,
+ * since its cover already carries the name; anything else a bold title and a
+ * grey subtitle.
+ */
 @Composable
 private fun SpotifyCard(item: SpotifyItem, onClick: () -> Unit) {
     val artist = item.kind == SpotifyKind.ARTIST
+    val blurb = item.description?.takeIf { item.kind == SpotifyKind.PLAYLIST }
     Column(
         horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier
-            .width(150.dp)
+            .width(157.dp)
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
     ) {
@@ -1320,33 +1509,47 @@ private fun SpotifyCard(item: SpotifyItem, onClick: () -> Unit) {
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(150.dp)
+                .size(157.dp)
                 .clip(if (artist) CircleShape else RoundedCornerShape(4.dp))
                 .background(SpTinted),
         )
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = item.title,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            fontWeight = FontWeight.Normal,
-            color = SpText,
-            maxLines = if (artist) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = if (artist) TextAlign.Center else TextAlign.Start,
-        )
-        val subtitle = if (artist) stringResource(R.string.spotify_kind_artist) else item.subtitle
-        if (subtitle.isNotBlank()) {
+        if (blurb != null) {
             Text(
-                text = subtitle,
+                text = blurb,
                 fontSize = 13.sp,
-                lineHeight = 17.sp,
+                lineHeight = 18.sp,
                 color = SpSubdued,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = if (artist) TextAlign.Center else TextAlign.Start,
             )
+            return@Column
         }
+        Text(
+            text = item.title,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = SpText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (artist) TextAlign.Center else TextAlign.Start,
+        )
+        val kind = stringResource(kindLabel(item.kind))
+        val subtitle = when {
+            artist -> kind
+            item.subtitle.isNotBlank() -> "$kind \u2022 ${item.subtitle}"
+            else -> kind
+        }
+        Text(
+            text = subtitle,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = SpSubdued,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (artist) TextAlign.Center else TextAlign.Start,
+        )
     }
 }
 
@@ -1371,7 +1574,7 @@ private fun ItemListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = if (artSize >= 64) 8.dp else 6.dp),
+            .padding(horizontal = if (artSize >= 64) 12.dp else 16.dp, vertical = if (artSize >= 64) 8.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

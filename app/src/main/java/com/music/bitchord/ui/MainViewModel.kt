@@ -3321,7 +3321,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             shelf(R.string.spotify_appears_on, artist.appearsOn),
                         )
                         val listeners = artist.monthlyListeners?.let {
-                            text(R.string.spotify_monthly_listeners, java.text.NumberFormat.getIntegerInstance().format(it))
+                            // "5.7M", the short form Spotify's app shows.
+                            text(
+                                R.string.spotify_monthly_listeners,
+                                android.icu.text.CompactDecimalFormat.getInstance(
+                                    java.util.Locale.getDefault(),
+                                    android.icu.text.CompactDecimalFormat.CompactStyle.SHORT,
+                                ).apply { maximumFractionDigits = 1 }.format(it),
+                            )
                         }
                         _detailStack.value = _detailStack.value.map {
                             if (it.browseId == browseId) it.copy(sections = shelves, subtitle = listeners ?: it.subtitle) else it
@@ -3345,7 +3352,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         gate.withPermit {
                             if (!open()) return@withPermit
                             val match = runCatching { SpotifyImporter.matchTrack(track) }.getOrNull()
-                            val matched = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
+                            // A Spotify page shows Spotify's lengths, so its total
+                            // matches Spotify's own whatever YouTube's copy runs.
+                            val matched = match?.copy(
+                                thumbnailUrl = match.thumbnailUrl ?: track.imageUrl,
+                                durationText = track.asPendingSong().durationText ?: match.durationText,
+                            )
                                 ?: track.asPendingSong().let {
                                     it.copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
                                 }

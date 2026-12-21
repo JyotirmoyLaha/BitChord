@@ -63,6 +63,7 @@ object SpotifyLibrary {
     const val LIKED_ID = "liked"
     /** Spotify's own Liked Songs artwork, the purple heart; the collection has no cover of its own. */
     private const val LIKED_COVER = "https://misc.scdn.co/liked-songs/liked-songs-640.png"
+    private const val PROFILE = "08ffb4730af3746e04a8301396f20875dbbce10c75243803091a9274eacc8ac0"
     private const val LIKED = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240"
     /** The phone's canvas client sent this one; kept so its requests look unchanged. */
     private const val USER_AGENT =
@@ -171,6 +172,24 @@ object SpotifyLibrary {
             put("limit", 100)
         }
         return parseLikedPage(gql("fetchLibraryTracks", LIKED, variables, headers))
+    }
+
+    /**
+     * The signed-in account's display name and profile picture, as Spotify's top
+     * bar shows it: the web player's `profileAttributes` query (the REST `v1/me`
+     * answers this token with 429, as noted on [SpotifyWeb]).
+     */
+    suspend fun profile(): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        val profile = gql("profileAttributes", PROFILE, buildJsonObject {}, authHeaders())
+            .obj("data")?.obj("me")?.obj("profile")
+        // The avatar is an image with `sources`; the widest one is the sharpest.
+        fun urls(e: kotlinx.serialization.json.JsonElement?): List<JsonObject> = when (e) {
+            is JsonObject -> listOfNotNull(e.takeIf { it.str("url") != null }) + e.values.flatMap(::urls)
+            is JsonArray -> e.flatMap(::urls)
+            else -> emptyList()
+        }
+        val image = urls(profile?.get("avatar")).maxByOrNull { it.int("width") ?: 0 }?.str("url")
+        profile?.str("name") to image
     }
 
     /** One web player GraphQL operation as the signed-in account, for [SpotifyWeb]. */
