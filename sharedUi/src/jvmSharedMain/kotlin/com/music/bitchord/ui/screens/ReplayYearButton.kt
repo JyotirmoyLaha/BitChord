@@ -75,7 +75,7 @@ class ReplayYearBadge(
  * small overshoot, so the word clicks into place like a split-flap board. The
  * pill clips them, so nothing is ever drawn outside it. Then the play mark pops.
  *
- * Every five seconds the letters carry on through and out the other side, then
+ * Twice more, five seconds apart, the letters carry on through and out the other side, then
  * roll straight back in, and in between the pill sits still. Something that moves all the time
  * on a home screen stops being noticed; something that moves now and then is
  * what the eye goes back to.
@@ -103,7 +103,7 @@ fun ReplayYearButton(badge: ReplayYearBadge, height: Dp, modifier: Modifier = Mo
         }
         rollIn.snapTo(0f)
         rollIn.animateTo(inEnd, tween(inEnd.toInt(), easing = LinearEasing))
-        while (true) {
+        repeat(LOOPS) {
             delay(LOOP_PAUSE_MS)
             rollOut.animateTo(outEnd, tween(outEnd.toInt(), easing = LinearEasing))
             rollIn.snapTo(0f)
@@ -223,3 +223,5 @@ private const val PLAY_MS = 300f
 private const val OUT_STAGGER = 30f
 private const val OUT_MS = 240f
 private const val LOOP_PAUSE_MS = 5_000L
+/** Rolls after the first before the pill rests, until Home is next opened or scrolled back to. */
+private const val LOOPS = 2

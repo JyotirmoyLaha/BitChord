@@ -429,6 +429,14 @@ object ListeningStats {
         ReplayYearData(year, summary, dayMs, monthTops, busiestDaySong)
     }
 
+    /** Home's On Repeat and Old Favourites, from the last year of plays. */
+    suspend fun heavyRotation(): HeavyRotation = withContext(Dispatchers.IO) {
+        flushAndAwait()
+        val today = LocalDate.now()
+        val from = YearMonth.from(today).minusMonths(11)
+        heavyRotationOf(allMonths().filter { it >= from }.flatMap(::bucketsOf).flatMap { it.tracks }, today)
+    }
+
     /** This device's copy of [month], then every other device's. See [summary]. */
     private fun bucketsOf(month: YearMonth): List<StoredBucket> =
         listOfNotNull(read(month.toString())) + PeerListening.buckets(month.toString())

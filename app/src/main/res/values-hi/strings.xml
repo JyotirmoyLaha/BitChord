@@ -1738,4 +1738,7 @@
     <string name="connect_addon_already">%1$s पहले से यहाँ है</string>
     <string name="connect_addon_failed">%1$s नहीं जोड़ा जा सका</string>
     <string name="connect_footer">यह उसी Wi-Fi या Ethernet नेटवर्क पर, इस फ़ोन के हॉटस्पॉट पर और USB टेदरिंग से काम करता है। पेयर किया गया PC रीस्टार्ट या IP पता बदलने के बाद भी अपने-आप दोबारा कनेक्ट हो जाता है।</string>
+    <string name="shortcut_resume">संगीत फिर से चलाएँ</string>
+    <string name="on_repeat">बार-बार सुने गए</string>
+    <string name="old_favourites">पुराने पसंदीदा</string>
 </resources>

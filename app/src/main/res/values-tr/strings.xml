@@ -1695,4 +1695,7 @@
     <string name="connect_addon_already">%1$s zaten burada</string>
     <string name="connect_addon_failed">%1$s eklenemedi</string>
     <string name="connect_footer">Aynı Wi-Fi veya Ethernet ağında, bu telefonun erişim noktasında ve USB üzerinden internet paylaşımında çalışır. Eşleştirilen bilgisayar, yeniden başlatma veya IP adresi değişikliğinden sonra bile kendiliğinden yeniden bağlanır.</string>
+    <string name="shortcut_resume">Müziğe devam et</string>
+    <string name="on_repeat">Tekrar Tekrar</string>
+    <string name="old_favourites">Eski Favoriler</string>
 </resources>

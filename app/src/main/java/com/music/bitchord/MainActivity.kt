@@ -152,6 +152,7 @@ import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.usesDeviceLikes
 import com.music.bitchord.data.model.isUnresolvedSpotify
@@ -464,6 +465,7 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
+        AppShortcuts.consume(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -571,6 +573,7 @@ class MainActivity : AppCompatActivity() {
         PlayerDeepLink.consume(intent)
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
+        AppShortcuts.consume(intent)
     }
 }
 
@@ -922,13 +925,31 @@ private fun BitChordApp(
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val homeLayout by AppSettings.homeLayout.collectAsStateWithLifecycle()
     // Only what Home draws: Top Picks reads the unfiltered feed from the view model.
-    val visibleHomeState = remember(homeState, hideHomeVideos, hideRecents) {
+    val heavyRotation by viewModel.heavyRotation.collectAsStateWithLifecycle()
+    val onRepeatLabel = stringResource(R.string.on_repeat)
+    val oldFavouritesLabel = stringResource(R.string.old_favourites)
+    // The rows made from this listener's own plays, by the title each is drawn under.
+    val rotationRows = remember(heavyRotation, onRepeatLabel, oldFavouritesLabel) {
+        mapOf(onRepeatLabel to heavyRotation.onRepeat, oldFavouritesLabel to heavyRotation.oldFavourites)
+            .filterValues { it.isNotEmpty() }
+    }
+    val visibleHomeState = remember(homeState, hideHomeVideos, hideRecents, rotationRows) {
         val loaded = homeState as? UiState.Success
-        if (loaded != null && (hideHomeVideos || hideRecents)) {
+        if (loaded != null && (hideHomeVideos || hideRecents || rotationRows.isNotEmpty())) {
             var shelves = loaded.data
             if (hideRecents) shelves = shelves.filterNot { it.title == YtMusicRepository.RECENT_TITLE }
             if (hideHomeVideos) shelves = shelves.withoutVideos()
-            UiState.Success(shelves)
+            // Under the feed's lead shelf. A shelf is keyed by its title, so YouTube's own wins a clash.
+            val own = rotationRows
+                .filterKeys { title -> shelves.none { it.title.equals(title, ignoreCase = true) } }
+                .map { (title, songs) ->
+                    HomeShelf(
+                        title = title,
+                        items = songs.map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, browseId = null) },
+                        layout = ShelfLayout.LIST,
+                    )
+                }
+            UiState.Success(shelves.take(1) + own + shelves.drop(1))
         } else {
             homeState
         }
@@ -2103,6 +2124,18 @@ private fun BitChordApp(
     }
     val addSongsToQueue: (List<Song>) -> Unit = { songs -> queueSongs(songs, false) }
     val playSongsNext: (List<Song>) -> Unit = { songs -> queueSongs(songs, true) }
+
+    val shortcutPage by AppShortcuts.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutPage) {
+        val page = shortcutPage ?: return@LaunchedEffect
+        dismissPlayer()
+        navigator.clear()
+        selectedTab = when (page) {
+            AppShortcuts.Page.SEARCH -> TAB_SEARCH
+            AppShortcuts.Page.LIBRARY -> TAB_LIBRARY
+        }
+        AppShortcuts.handled()
+    }
 
     // ---- Links from outside the app ----
 
@@ -3731,7 +3764,15 @@ private fun BitChordApp(
                                     // Kotlin will not smart-cast a public nullable
                                     // property declared in another module.
                                     val browseId = item.browseId
+                                    val row = rotationRows[shelfTitle].orEmpty()
+                                    val rowIndex = row.indexOfFirst { it.videoId == item.videoId }
                                     when {
+                                        // These rows play through like the playlists they are.
+                                        rowIndex >= 0 -> playFrom(
+                                            row,
+                                            rowIndex,
+                                            QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                        )
                                         song != null -> playRadio(
                                             song,
                                             QueueSource(shelfTitle, PlaybackSourceType.HOME),
@@ -4033,6 +4074,7 @@ private fun BitChordApp(
                                 onItemLongPress = onShelfLongPress,
                                 onRetry = viewModel::loadMixes,
                                 onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                motion = artworkMotion,
                                 refreshing = MainViewModel.Feed.MIXES in refreshing,
                                 onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
                                 pullState = mixesPull,

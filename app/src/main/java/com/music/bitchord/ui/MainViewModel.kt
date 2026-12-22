@@ -19,6 +19,7 @@ import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.AppleArtistPhotos
 import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.TopPick
+import com.music.bitchord.data.stats.HeavyRotation
 import com.music.bitchord.data.stats.ListeningStats
 import com.music.bitchord.data.stats.ReplayPeriod
 import android.util.Log
@@ -1698,8 +1699,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private var homeStale = false
 
+    private val _heavyRotation = MutableStateFlow(HeavyRotation())
+
+    /** Home's On Repeat and Old Favourites rows. */
+    val heavyRotation: StateFlow<HeavyRotation> = _heavyRotation.asStateFlow()
+
     /** Call when the home tab becomes visible. */
     fun onHomeShown() {
+        viewModelScope.launch {
+            runCatching { ListeningStats.heavyRotation() }.onSuccess { _heavyRotation.value = it }
+        }
         if (!homeStale) return
         homeStale = false
         // A first load already in flight will pick the new play up by itself.

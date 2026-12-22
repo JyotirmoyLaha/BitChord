@@ -1790,4 +1790,7 @@
     <string name="connect_addon_already">%1$s już tu jest</string>
     <string name="connect_addon_failed">Nie udało się dodać %1$s</string>
     <string name="connect_footer">Działa w tej samej sieci Wi-Fi lub Ethernet, przez hotspot tego telefonu i przez udostępnianie internetu przez USB. Sparowany komputer łączy się ponownie sam, nawet po restarcie lub zmianie adresu IP.</string>
+    <string name="shortcut_resume">Wznów muzykę</string>
+    <string name="on_repeat">Na okrągło</string>
+    <string name="old_favourites">Dawne ulubione</string>
 </resources>
