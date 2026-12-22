@@ -41,7 +41,7 @@ enum class AppIcon(val alias: String, val iconRes: Int, val labelRes: Int, val p
     PixelNeonCyan("LauncherPixelNeonCyan", R.mipmap.ic_pixel_neon_cyan, R.string.app_icon_pixel_neon_cyan, R.mipmap.ic_pixel_neon_cyan_foreground),
     PixelNeonViolet("LauncherPixelNeonViolet", R.mipmap.ic_pixel_neon_violet, R.string.app_icon_pixel_neon_violet, R.mipmap.ic_pixel_neon_violet_foreground);
 
-    private fun component(context: Context) =
+    internal fun component(context: Context) =
         ComponentName(context.packageName, "com.music.bitchord.$alias")
 
     companion object {

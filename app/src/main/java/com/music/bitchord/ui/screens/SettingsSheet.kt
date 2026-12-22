@@ -2075,6 +2075,7 @@ fun SettingsScreen(
                                 .clickable {
                                     selectedIcon = option
                                     AppIcon.apply(context, option)
+                                    com.music.bitchord.AppShortcuts.publishAsync(context)
                                 }
                                 .padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,

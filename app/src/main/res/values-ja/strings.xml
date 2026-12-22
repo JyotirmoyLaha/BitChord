@@ -1710,4 +1710,7 @@
     <string name="connect_addon_already">%1$sはすでに追加されています</string>
     <string name="connect_addon_failed">%1$sを追加できませんでした</string>
     <string name="connect_footer">同じWi-FiまたはEthernetネットワーク、このスマートフォンのテザリング、USBテザリングで利用できます。ペア設定したPCは、再起動やIPアドレスの変更後も自動で再接続します。</string>
+    <string name="shortcut_resume">音楽を再開</string>
+    <string name="on_repeat">ヘビーローテーション</string>
+    <string name="old_favourites">懐かしのお気に入り</string>
 </resources>

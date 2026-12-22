@@ -48,12 +48,14 @@ object AndroidStreamHooks {
         }
         StreamResolver.maxKbps = { AppSettings.effectiveAudioQuality.maxKbps }
         StreamResolver.premiumAudio = { AppSettings.youtubePremiumAudio.value }
-        InnerTubeXResolver.debugLogging = BuildConfig.DEBUG
     }
 
     /** What `InnerTubeXResolver.init(context)` did when it lived in the app. */
     fun initInnerTubeX(context: Context) {
         val app = context.applicationContext
+        // Here rather than in [installEarly]: the first touch of the resolver builds its
+        // HTTP client, and that ran on the main thread before the first frame.
+        InnerTubeXResolver.debugLogging = BuildConfig.DEBUG
         // Which networks need YouTube on IPv4, and which network this is.
         val networkPrefs = app.getSharedPreferences("youtube_network", Context.MODE_PRIVATE)
         YouTubeAddressFamily.install(object : YouTubeAddressFamily.Store {

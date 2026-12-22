@@ -709,6 +709,27 @@ fun Modifier.hangIntoGutter(outset: Dp): Modifier = layout { measurable, constra
 const val MOTION_FRAME_GAP_MS = 25L
 
 /**
+ * How long a purely decorative loop plays before it comes to rest. Long enough
+ * to be seen whenever a page is arrived at or scrolled, short enough that a
+ * page left open on screen stops redrawing altogether.
+ */
+const val DECORATIVE_MOTION_MS = 10_000L
+
+/** [active], but only for its first [DECORATIVE_MOTION_MS]; starts over each time [active] comes back. */
+@Composable
+fun rememberDecorativeMotion(active: Boolean): Boolean {
+    var moving by remember { mutableStateOf(active) }
+    LaunchedEffect(active) {
+        moving = active
+        if (active) {
+            delay(DECORATIVE_MOTION_MS)
+            moving = false
+        }
+    }
+    return active && moving
+}
+
+/**
  * Whether the playing bars may move. Off while the row they sit in isn't
  * really being looked at — Now Playing pulled up over the page, the app in
  * the background, or the page on its way out — when they would go on
@@ -858,6 +879,7 @@ fun SignInBanner(
      */
     motion: Boolean = true,
 ) {
+    val moving = rememberDecorativeMotion(motion)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.98f else 1f, spring(stiffness = 900f), label = "signInScale")
@@ -875,10 +897,10 @@ fun SignInBanner(
         // A card is a few hundred dp the reader is looking straight at, which
         // is the case the mesh lets keep moving — see its `continuous` note.
         MeshGradientBackground(
-            palette = cyclingMeshPalette(WelcomeMeshPalettes, running = motion),
+            palette = cyclingMeshPalette(WelcomeMeshPalettes, running = moving),
             modifier = Modifier.matchParentSize(),
             continuous = true,
-            paused = !motion,
+            paused = !moving,
             driftMillis = 6_000,
             blurRadius = 36.dp,
             colorFadeMillis = MESH_CYCLE_MILLIS,

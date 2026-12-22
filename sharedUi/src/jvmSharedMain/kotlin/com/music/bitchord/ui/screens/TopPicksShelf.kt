@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
 import com.music.bitchord.ui.components.libraryGrid
+import com.music.bitchord.ui.components.DECORATIVE_MOTION_MS
 import com.music.bitchord.ui.components.MOTION_FRAME_GAP_MS
 import com.music.bitchord.ui.components.LIBRARY_GRID_SPACING
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -657,6 +658,9 @@ val LocalArtworkImages = compositionLocalOf { true }
 @Composable
 private fun String?.whenArtworkReady(): String? = if (LocalArtworkImages.current) this else null
 
+/** The tail of [DECORATIVE_MOTION_MS] a loop spends slowing down. */
+private const val MOTION_EASE_OUT_MS = 2_000f
+
 /** One full breath of the stations' motion. Slow on purpose: it is a cover, not a spinner. */
 private const val STATION_PERIOD_MS = 9_000
 
@@ -672,19 +676,31 @@ private fun loopPhase(periodMs: Int): State<Float> {
     val phase = remember { mutableFloatStateOf(0f) }
     val running = LocalArtworkMotion.current
     val scrolling = LocalArtworkScrolling.current
-    LaunchedEffect(running, periodMs, scrolling) {
-        if (!running) return@LaunchedEffect
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    LaunchedEffect(running, periodMs, scrolling, reduceAnimation) {
+        if (!running || reduceAnimation) return@LaunchedEffect
         var last = Long.MIN_VALUE
+        var played = 0f
         while (true) {
             if (scrolling()) {
                 // No frames asked for until it's over, so nothing is redrawn;
                 // the time spent waiting isn't counted toward the loop.
                 snapshotFlow { scrolling() }.first { !it }
                 last = Long.MIN_VALUE
+                played = 0f
+            }
+            if (played >= DECORATIVE_MOTION_MS) {
+                // Seen: rest until the page is next scrolled or come back to.
+                snapshotFlow { scrolling() }.first { it }
+                continue
             }
             withFrameNanos { now ->
                 if (last != Long.MIN_VALUE) {
-                    phase.floatValue = (phase.floatValue + (now - last) / (periodMs * 1_000_000f)) % 1f
+                    val stepMs = (now - last) / 1_000_000f
+                    played += stepMs
+                    // Slows into its rest rather than stopping dead.
+                    val speed = ((DECORATIVE_MOTION_MS - played) / MOTION_EASE_OUT_MS).coerceIn(0f, 1f)
+                    phase.floatValue = (phase.floatValue + speed * stepMs / periodMs) % 1f
                 }
                 last = now
             }

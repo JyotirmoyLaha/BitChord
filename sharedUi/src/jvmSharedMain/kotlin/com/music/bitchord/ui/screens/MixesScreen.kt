@@ -89,6 +89,8 @@ fun MixesScreen(
     modifier: Modifier = Modifier,
     /** Holding a card: the playlist menu, as on Home. */
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
+    /** Whether the sign-in card may animate; off while nobody can see the page. */
+    motion: Boolean = true,
 ) {
     val sections = remember(state) { (state as? UiState.Success)?.data?.let(::groupMixes) }
     PullToRefresh(
@@ -122,7 +124,7 @@ fun MixesScreen(
             // Every mix here is made from an account's listening; signed out
             // there is nothing to show but the way in.
             if (!signedIn) {
-                item(key = "sign-in") { SignInBanner(onSignIn = onSignIn) }
+                item(key = "sign-in") { SignInBanner(onSignIn = onSignIn, motion = motion && !listState.isScrollInProgress) }
                 return@LazyColumn
             }
             when (state) {
